@@ -11,7 +11,8 @@ class SyncStatsFromInspurCommand extends Command
 {
     protected $signature = 'nas:sync-stats-from-inspur
                             {--task_id=1 : ID de la tarea de migración NAS}
-                            {--responsable=Jose Perera : Nombre del responsable para los registros nuevos}';
+                            {--responsable=Jose Perera : Nombre del responsable para los registros nuevos}
+                            {--since=2026-10-08 : Fecha mínima (YYYY-MM-DD) de copiado en Inspur para contabilizar la órbita}';
 
     protected $description = 'Escanea las órbitas existentes en Inspur (/HS_IPS_PRIVATE/RDP_FTP/RAWDATA) y registra en nas_migration_stats las que aún no existen';
 
@@ -19,6 +20,7 @@ class SyncStatsFromInspurCommand extends Command
     {
         $taskId = (int) $this->option('task_id');
         $responsable = trim((string) $this->option('responsable')) ?: 'Jose Perera';
+        $sinceDate = trim((string) $this->option('since')) ?: '2026-10-08';
 
         $task = NasMigrationTask::find($taskId);
         if (!$task) {
@@ -28,8 +30,8 @@ class SyncStatsFromInspurCommand extends Command
 
         $this->info("Escaneando órbitas en Inspur para {$task->name} (#{$task->id})...");
 
-        $pyScript = <<<'PYEOF'
-import os, sys
+        $pyScript = "SINCE_DATE = " . var_export($sinceDate, true) . "\n" . <<<'PYEOF'
+import os, sys, datetime
 
 def resolve_inspur_mount():
     candidates = ['/volume3/dae-RowData/INSPUR_HS_IPS', '/volume3/dae-RowData/HS_IPS_PRIVATE']
@@ -69,6 +71,12 @@ for sat in sorted(os.listdir(rawdata_dir)):
         orb_path = os.path.join(sat_path, orb)
         if not os.path.isdir(orb_path):
             continue
+        try:
+            orb_date = datetime.datetime.fromtimestamp(os.path.getmtime(orb_path)).strftime('%Y-%m-%d')
+        except Exception:
+            orb_date = ''
+        if not orb_date or orb_date < SINCE_DATE:
+            continue
         f_cnt = 0
         b_cnt = 0
         for r, _, files in os.walk(orb_path):
@@ -80,7 +88,7 @@ for sat in sorted(os.listdir(rawdata_dir)):
                     b_cnt += os.path.getsize(os.path.join(r, fn))
                 except Exception:
                     pass
-        print(f"ORBIT_STAT:{sat}|{orb}|{f_cnt}|{b_cnt}", flush=True)
+        print(f"ORBIT_STAT:{sat}|{orb}|{f_cnt}|{b_cnt}|{orb_date}", flush=True)
 PYEOF;
 
         $res = $service->executeRemoteSsh($task, 'python3 -', 0, null, $pyScript);
@@ -106,9 +114,10 @@ PYEOF;
                 continue;
             }
 
-            [$sat, $orb, $files, $bytes] = $parts;
+            [$sat, $orb, $files, $bytes, $orbDate] = array_pad($parts, 5, $today);
             $files = (int) $files;
             $bytes = (int) $bytes;
+            $orbDate = $orbDate ?: $today;
 
             if (isset($existing[$orb])) {
                 $skipped++;
@@ -118,7 +127,7 @@ PYEOF;
             $gb = round($bytes / (1024 * 1024 * 1024), 4);
             NasMigrationStat::create([
                 'responsable' => $responsable,
-                'fecha' => $today,
+                'fecha' => $orbDate,
                 'satelite' => $sat,
                 'archivo_id' => $orb,
                 'tamano_gb' => $gb,
