@@ -205,6 +205,12 @@ Route::middleware('auth')->group(function () {
             Route::get('/', [App\Http\Controllers\NasVerificationController::class, 'index'])
                 ->middleware('permission:ver-confirmacion-nas')->name('index');
 
+            Route::post('/escanear-volumen', [App\Http\Controllers\NasVerificationController::class, 'scanVolume'])
+                ->middleware('permission:ejecutar-confirmacion-nas')->name('scan-volume');
+
+            Route::get('/orbitas-volumen', [App\Http\Controllers\NasVerificationController::class, 'listVolumeOrbits'])
+                ->middleware('permission:ver-confirmacion-nas')->name('volume-orbits');
+
             Route::post('/iniciar/{task}', [App\Http\Controllers\NasVerificationController::class, 'startVerification'])
                 ->middleware('permission:ejecutar-confirmacion-nas')->name('start');
 

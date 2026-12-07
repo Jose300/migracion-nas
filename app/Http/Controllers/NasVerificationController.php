@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\NasFileVerification;
 use App\Models\NasFileVerificationItem;
 use App\Models\NasMigrationTask;
+use App\Models\NasVolumeOrbit;
 use App\Services\NasVerificationService;
+use App\Services\NasVolumeVerificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -14,152 +16,115 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class NasVerificationController extends Controller
 {
     public function __construct(
-        protected NasVerificationService $verificationService
+        protected NasVerificationService $verificationService,
+        protected NasVolumeVerificationService $volumeVerificationService
     ) {}
 
     /**
-     * Panel principal de confirmación y cotejo de archivos.
+     * Panel principal de confirmaciÃ³n y cotejo por volÃºmenes (Synology vs Inspur).
      */
     public function index(Request $request): View
     {
-        $tasks = NasMigrationTask::all();
-        $selectedTaskId = $request->input('task_id', $tasks->first()?->id);
-        $selectedTask = $tasks->firstWhere('id', $selectedTaskId) ?? $tasks->first();
-
-        // Obtener la última ejecución de migración registrada para esta tarea
-        $latestMigrationLog = $selectedTask?->logs()->latest('id')->first();
-        $latestOrbitExecuted = $latestMigrationLog?->last_migrated_orbit_in_batch ?: $selectedTask?->last_migrated_orbit;
-
-        // Auto-recuperación de verificación colgada: Si figura 'running' pero lleva más de 10 min
-        $runningVerif = NasFileVerification::where('nas_migration_task_id', $selectedTask?->id)
-            ->where('status', 'running')
-            ->first();
-        if ($runningVerif && $runningVerif->started_at && $runningVerif->started_at->diffInMinutes(now()) >= 10) {
-            $runningVerif->update([
-                'status' => 'failed',
-                'finished_at' => now(),
-                'error_message' => 'Proceso de verificación finalizado por tiempo de espera excedido.',
-            ]);
+        $volumes = NasVolumeVerificationService::VOLUMES;
+        $selectedVolume = $request->input('volume', 'volume4');
+        if (!isset($volumes[$selectedVolume])) {
+            $selectedVolume = 'volume4';
         }
 
-        // Obtener la verificación seleccionada o la más reciente de la tarea
-        if ($request->filled('verification_id')) {
-            $verification = NasFileVerification::with(['task', 'user'])->find($request->verification_id);
-        } elseif ($selectedTask) {
-            $verification = NasFileVerification::with(['task', 'user'])
-                ->where('nas_migration_task_id', $selectedTask->id)
-                ->latest('id')
-                ->first();
-        } else {
-            $verification = null;
+        $baseQuery = NasVolumeOrbit::where('volume_name', $selectedVolume);
+
+        $totalSynology = (clone $baseQuery)->count();
+        $totalSynologyBytes = (int) (clone $baseQuery)->sum('synology_size_bytes');
+        $totalIdentical = (clone $baseQuery)->where('status', 'identical')->count();
+        $totalMismatch = (clone $baseQuery)->where('status', 'size_mismatch')->count();
+        $totalMissing = (clone $baseQuery)->where('status', 'missing_in_inspur')->count();
+        $lastScannedAt = (clone $baseQuery)->max('scanned_at');
+
+        $subfolders = (clone $baseQuery)
+            ->select('subfolder')
+            ->distinct()
+            ->orderBy('subfolder')
+            ->pluck('subfolder');
+
+        $orbitsQuery = clone $baseQuery;
+        if ($request->filled('subfolder') && $request->subfolder !== 'all') {
+            $orbitsQuery->where('subfolder', $request->subfolder);
+        }
+        if ($request->filled('status') && $request->status !== 'all') {
+            $orbitsQuery->where('status', $request->status);
+        }
+        if ($request->filled('search')) {
+            $orbitsQuery->where('orbit_name', 'like', '%' . trim($request->search) . '%');
         }
 
-        // Historial de las últimas sesiones de verificación
-        $history = NasFileVerification::with(['task', 'user'])
-            ->latest('started_at')
-            ->take(15)
-            ->get();
+        $orbits = $orbitsQuery->orderBy('subfolder')->orderBy('orbit_name')->paginate(25)->withQueryString();
 
-        // Consulta de items agrupados por órbita (conglomerado histórico consolidado)
-        $orbitGroups = collect();
-        if ($selectedTask) {
-            // Traer todos los items de cotejo de esta tarea ordenados cronológicamente
-            // Para que si una órbita fue evaluada en múltiples sesiones, conserve el último estado evaluado
-            $rawItems = NasFileVerificationItem::whereHas('verification', function ($q) use ($selectedTask) {
-                $q->where('nas_migration_task_id', $selectedTask->id);
-            })->latest('id')->get();
-
-            $grouped = [];
-            foreach ($rawItems as $item) {
-                $parts = explode('/', trim(str_replace('\\', '/', $item->relative_path), '/'));
-                $orbName = $parts[0] ?? 'Varios';
-
-                // Usamos relative_path como clave única para no duplicar archivos si se evaluaron más de una vez
-                if (!isset($grouped[$orbName])) {
-                    $grouped[$orbName] = [
-                        'orbit' => $orbName,
-                        'total_files' => 0,
-                        'confirmed_files' => 0,
-                        'failed_files' => 0,
-                        'size_mismatch' => 0,
-                        'missing' => 0,
-                        'phase1_ok' => 0,
-                        'phase2_ok' => 0,
-                        'total_bytes' => 0,
-                        'processed_paths' => [],
-                    ];
-                }
-
-                // Si este archivo ya se contabilizó desde la sesión más reciente, lo ignoramos
-                if (isset($grouped[$orbName]['processed_paths'][$item->relative_path])) {
-                    continue;
-                }
-                $grouped[$orbName]['processed_paths'][$item->relative_path] = true;
-
-                $grouped[$orbName]['total_files']++;
-                $grouped[$orbName]['total_bytes'] += ($item->synology_size ?: $item->inspur_size ?: 0);
-
-                if ($item->phase1_status === 'confirmed') {
-                    $grouped[$orbName]['phase1_ok']++;
-                }
-                if ($item->phase2_status === 'confirmed' || $item->status === 'confirmed') {
-                    $grouped[$orbName]['phase2_ok']++;
-                }
-
-                if ($item->status === 'confirmed') {
-                    $grouped[$orbName]['confirmed_files']++;
-                } else {
-                    $grouped[$orbName]['failed_files']++;
-                    if ($item->status === 'size_mismatch') {
-                        $grouped[$orbName]['size_mismatch']++;
-                    } elseif ($item->status === 'missing_target') {
-                        $grouped[$orbName]['missing']++;
-                    }
-                }
-            }
-
-            // Calcular porcentajes y peso humano
-            foreach ($grouped as $orb => $data) {
-                $tot = $data['total_files'];
-                $data['percentage'] = $tot > 0 ? round(($data['confirmed_files'] / $tot) * 100, 1) : 0;
-                $data['human_size'] = $this->formatBytes($data['total_bytes']);
-                unset($data['processed_paths']);
-                $orbitGroups->push((object) $data);
-            }
-
-            // Filtrar si el usuario buscó por texto
-            if ($request->filled('search')) {
-                $search = mb_strtolower($request->search);
-                $orbitGroups = $orbitGroups->filter(fn($o) => str_contains(mb_strtolower($o->orbit), $search));
-            }
-
-            // Filtrar por estado si seleccionó uno
-            if ($request->filled('status') && $request->status !== 'all') {
-                if ($request->status === 'confirmed') {
-                    $orbitGroups = $orbitGroups->filter(fn($o) => $o->failed_files === 0);
-                } elseif ($request->status === 'mismatch' || $request->status === 'failed') {
-                    $orbitGroups = $orbitGroups->filter(fn($o) => $o->failed_files > 0);
-                }
-            }
-
-            // Ordenar alfabéticamente
-            $orbitGroups = $orbitGroups->sortBy('orbit')->values();
-        }
-
-        return view('nas-migracion.confirmacion.index', compact(
-            'tasks',
-            'selectedTask',
-            'selectedTaskId',
-            'latestMigrationLog',
-            'latestOrbitExecuted',
-            'verification',
-            'orbitGroups',
-            'history'
+        return view('nas-migracion.confirmacion', compact(
+            'volumes',
+            'selectedVolume',
+            'totalSynology',
+            'totalSynologyBytes',
+            'totalIdentical',
+            'totalMismatch',
+            'totalMissing',
+            'lastScannedAt',
+            'subfolders',
+            'orbits'
         ));
     }
 
     /**
-     * Inicia la verificación asíncrona en segundo plano sin bloquear el navegador.
+     * Escanea el volumen seleccionado en Synology y verifica contra Inspur.
+     */
+    public function scanVolume(Request $request): JsonResponse
+    {
+        $request->validate([
+            'volume' => 'required|string|in:volume4,volume2',
+        ]);
+
+        $task = NasMigrationTask::first();
+        if (!$task) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No hay ninguna tarea de migraciÃ³n configurada para conectarse a Synology.',
+            ], 404);
+        }
+
+        $result = $this->volumeVerificationService->scanVolumeAndVerifyInspur($task, $request->input('volume'));
+
+        return response()->json($result, $result['success'] ? 200 : 422);
+    }
+
+    /**
+     * Consulta dinÃ¡mica de Ã³rbitas guardadas en BD para el volumen seleccionado.
+     */
+    public function listVolumeOrbits(Request $request): JsonResponse
+    {
+        $volume = $request->input('volume', 'volume4');
+        $query = NasVolumeOrbit::where('volume_name', $volume);
+
+        if ($request->filled('subfolder') && $request->subfolder !== 'all') {
+            $query->where('subfolder', $request->subfolder);
+        }
+        if ($request->filled('status') && $request->status !== 'all') {
+            $query->where('status', $request->status);
+        }
+        if ($request->filled('search')) {
+            $query->where('orbit_name', 'like', '%' . trim($request->search) . '%');
+        }
+
+        $orbits = $query->orderBy('subfolder')->orderBy('orbit_name')->paginate(25);
+
+        return response()->json([
+            'data' => $orbits->items(),
+            'current_page' => $orbits->currentPage(),
+            'last_page' => $orbits->lastPage(),
+            'total' => $orbits->total(),
+        ]);
+    }
+
+    /**
+     * Inicia la verificaciÃ³n asÃ­ncrona en segundo plano sin bloquear el navegador.
      */
     public function startVerification(Request $request, NasMigrationTask $task): JsonResponse
     {
@@ -193,18 +158,18 @@ class NasVerificationController extends Controller
             'success' => true,
             'status' => 'running',
             'verification_id' => $verification->id,
-            'message' => 'El proceso de cotejo y verificación se ha iniciado en segundo plano' . (!empty($orbit) ? " para la órbita {$orbit}." : '. Evaluando archivos entre Synology e Inspur.'),
+            'message' => 'El proceso de cotejo y verificaciÃ³n se ha iniciado en segundo plano' . (!empty($orbit) ? " para la Ã³rbita {$orbit}." : '. Evaluando archivos entre Synology e Inspur.'),
         ]);
     }
 
     /**
-     * Retorna los archivos de una órbita específica con sus estados y diferencias.
+     * Retorna los archivos de una Ã³rbita especÃ­fica con sus estados y diferencias.
      */
     public function getOrbitFiles(Request $request, NasFileVerification $verification, string $orbit): JsonResponse
     {
         $orbitClean = trim($orbit);
         
-        // Buscar los archivos de esta órbita en la sesión indicada o en el histórico de la tarea
+        // Buscar los archivos de esta Ã³rbita en la sesiÃ³n indicada o en el histÃ³rico de la tarea
         $items = NasFileVerificationItem::whereHas('verification', function ($q) use ($verification) {
                 $q->where('nas_migration_task_id', $verification->nas_migration_task_id);
             })
@@ -253,7 +218,7 @@ class NasVerificationController extends Controller
     }
 
     /**
-     * Retorna el resumen agrupado por órbita de una verificación para mostrar en modal.
+     * Retorna el resumen agrupado por Ã³rbita de una verificaciÃ³n para mostrar en modal.
      */
     public function getOrbitSummary(NasFileVerification $verification): JsonResponse
     {
@@ -263,7 +228,7 @@ class NasVerificationController extends Controller
         $orbits = [];
         foreach ($items as $item) {
             $parts = explode('/', trim(str_replace('\\', '/', $item->relative_path), '/'));
-            $orbitName = $parts[0] ?? 'Raíz / Varios';
+            $orbitName = $parts[0] ?? 'RaÃ­z / Varios';
 
             if (!isset($orbits[$orbitName])) {
                 $orbits[$orbitName] = [
@@ -297,7 +262,7 @@ class NasVerificationController extends Controller
             }
         }
 
-        // Calcular porcentajes y tamaños formateados
+        // Calcular porcentajes y tamaÃ±os formateados
         $orbitsList = [];
         foreach ($orbits as $orb => $data) {
             $tot = $data['total_files'];
@@ -306,7 +271,7 @@ class NasVerificationController extends Controller
             $orbitsList[] = $data;
         }
 
-        // Ordenar órbitas alfabéticamente
+        // Ordenar Ã³rbitas alfabÃ©ticamente
         usort($orbitsList, fn($a, $b) => strcmp($a['orbit'], $b['orbit']));
 
         return response()->json([
@@ -340,7 +305,7 @@ class NasVerificationController extends Controller
     }
 
     /**
-     * Consulta el estado de una verificación en tiempo real para el polling del frontend.
+     * Consulta el estado de una verificaciÃ³n en tiempo real para el polling del frontend.
      */
     public function checkStatus(NasFileVerification $verification): JsonResponse
     {
@@ -364,7 +329,7 @@ class NasVerificationController extends Controller
     }
 
     /**
-     * Genera una verificación simulada/demostrativa de cotejo Synology vs Inspur.
+     * Genera una verificaciÃ³n simulada/demostrativa de cotejo Synology vs Inspur.
      */
     public function simulate(NasMigrationTask $task): JsonResponse
     {
@@ -373,7 +338,7 @@ class NasVerificationController extends Controller
         return response()->json([
             'success' => true,
             'verification_id' => $verification->id,
-            'message' => 'Simulación de confirmación y corroboración de archivos completada exitosamente.',
+            'message' => 'SimulaciÃ³n de confirmaciÃ³n y corroboraciÃ³n de archivos completada exitosamente.',
         ]);
     }
 
@@ -398,14 +363,14 @@ class NasVerificationController extends Controller
                 'ID',
                 'Ruta Relativa',
                 'Nombre de Archivo',
-                'Synology Tamaño (Bytes)',
-                'Synology Tamaño',
-                'Synology Fecha Modificación',
-                'Inspur Tamaño (Bytes)',
-                'Inspur Tamaño',
-                'Inspur Fecha Modificación',
+                'Synology TamaÃ±o (Bytes)',
+                'Synology TamaÃ±o',
+                'Synology Fecha ModificaciÃ³n',
+                'Inspur TamaÃ±o (Bytes)',
+                'Inspur TamaÃ±o',
+                'Inspur Fecha ModificaciÃ³n',
                 'Nombre Coincide',
-                'Tamaño Coincide',
+                'TamaÃ±o Coincide',
                 'Fecha Coincide',
                 'Estado Veredicto',
             ]);
