@@ -8,17 +8,17 @@
     <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" rel="stylesheet"/>
     <style>
         body { background-color: #f4f6fa; }
-        .error-logo img { max-height: 70px; width: auto; }
+        .error-logo img, .error-logo svg { max-height: 110px !important; height: 110px !important; width: auto !important; }
     </style>
 </head>
 <body class="d-flex flex-column min-vh-100">
     <div class="page page-center flex-fill">
         <div class="container-tight py-4">
-            <div class="text-center mb-4 error-logo">
-                @include('components.logo', ['type' => 'navbar'])
-            </div>
             <div class="card card-md shadow-sm border-0">
                 <div class="card-body text-center py-5 px-4">
+                    <div class="text-center mb-4 error-logo">
+                        @include('components.logo', ['type' => 'navbar'])
+                    </div>
                     <div class="display-3 fw-bold text-primary mb-2">@yield('code')</div>
                     <h1 class="h2 mb-2">@yield('title')</h1>
                     <p class="text-muted mb-4">@yield('message')</p>
