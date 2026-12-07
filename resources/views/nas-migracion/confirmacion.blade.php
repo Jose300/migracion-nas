@@ -117,11 +117,11 @@
     </div>
 </div>
 
-{{-- Tarjeta con Gráfico de Torta: Porcentaje Copiado vs Faltante --}}
+{{-- Tarjeta con Gráfico de Torta: Porcentaje Copiado, Discrepancia y Faltante --}}
 @php
     $pctCopied = $totalSynology > 0 ? round(($totalIdentical / $totalSynology) * 100, 2) : 0;
-    $totalPendingOrMissing = max(0, $totalSynology - $totalIdentical);
-    $pctMissing = $totalSynology > 0 ? round(($totalPendingOrMissing / $totalSynology) * 100, 2) : 0;
+    $pctMismatch = $totalSynology > 0 ? round(($totalMismatch / $totalSynology) * 100, 2) : 0;
+    $pctMissing = $totalSynology > 0 ? round(($totalMissing / $totalSynology) * 100, 2) : 0;
 @endphp
 <div class="card mb-3">
     <div class="card-header">
@@ -130,22 +130,29 @@
     <div class="card-body">
         <div class="row align-items-center">
             <div class="col-md-5 d-flex justify-content-center">
-                <div id="chartVolumePie" style="min-height: 240px; width: 100%; max-width: 340px;"></div>
+                <div id="chartVolumePie" style="min-height: 250px; width: 100%; max-width: 340px;"></div>
             </div>
             <div class="col-md-7">
                 <div class="row g-3">
-                    <div class="col-sm-6">
+                    <div class="col-sm-4">
                         <div class="p-3 border rounded bg-success-lt">
                             <div class="text-muted small fw-bold">COPIADAS EN INSPUR</div>
                             <div class="fs-2 fw-bold text-success">{{ $pctCopied }}%</div>
                             <div class="small text-muted">{{ number_format($totalIdentical) }} de {{ number_format($totalSynology) }} órbitas</div>
                         </div>
                     </div>
-                    <div class="col-sm-6">
+                    <div class="col-sm-4">
+                        <div class="p-3 border rounded bg-warning-lt">
+                            <div class="text-muted small fw-bold">CON DISCREPANCIA</div>
+                            <div class="fs-2 fw-bold text-warning">{{ $pctMismatch }}%</div>
+                            <div class="small text-muted">{{ number_format($totalMismatch) }} de {{ number_format($totalSynology) }} órbitas</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
                         <div class="p-3 border rounded bg-danger-lt">
-                            <div class="text-muted small fw-bold">FALTANTES / POR COMPLETAR</div>
+                            <div class="text-muted small fw-bold">FALTANTES EN INSPUR</div>
                             <div class="fs-2 fw-bold text-danger">{{ $pctMissing }}%</div>
-                            <div class="small text-muted">{{ number_format($totalPendingOrMissing) }} de {{ number_format($totalSynology) }} órbitas</div>
+                            <div class="small text-muted">{{ number_format($totalMissing) }} de {{ number_format($totalSynology) }} órbitas</div>
                         </div>
                     </div>
                 </div>
@@ -257,19 +264,21 @@
 @endsection
 
 @push('scripts')
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const pieEl = document.getElementById('chartVolumePie');
     if (pieEl && typeof ApexCharts !== 'undefined') {
         const totalSyn = {{ (int) $totalSynology }};
         const copiedVal = {{ (int) $totalIdentical }};
-        const missingVal = {{ (int) $totalPendingOrMissing }};
+        const mismatchVal = {{ (int) $totalMismatch }};
+        const missingVal = {{ (int) $totalMissing }};
         if (totalSyn > 0) {
             new ApexCharts(pieEl, {
-                chart: { type: 'pie', height: 240 },
-                series: [copiedVal, missingVal],
-                labels: ['Copiadas en Inspur', 'Faltantes / Por Completar'],
-                colors: ['#2fb344', '#d63939'],
+                chart: { type: 'pie', height: 250 },
+                series: [copiedVal, mismatchVal, missingVal],
+                labels: ['Copiadas en Inspur', 'Con Discrepancia', 'Faltantes en Inspur'],
+                colors: ['#2fb344', '#f59f00', '#d63939'],
                 legend: { position: 'bottom' },
                 dataLabels: {
                     enabled: true,
