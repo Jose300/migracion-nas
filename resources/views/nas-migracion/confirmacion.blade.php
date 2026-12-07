@@ -278,7 +278,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 chart: { type: 'pie', height: 250 },
                 series: [copiedVal, mismatchVal, missingVal],
                 labels: ['Copiadas en Inspur', 'Con Discrepancia', 'Faltantes en Inspur'],
-                colors: ['#2fb344', '#f59f00', '#d63939'],
+                colors: ['#05A1F5', '#f59f00', '#F52605'],
                 legend: { position: 'bottom' },
                 dataLabels: {
                     enabled: true,
