@@ -15,7 +15,7 @@ class NasVolumeVerificationService
         ],
         'volume2' => [
             'label' => 'Volumen 2 (Synology)',
-            'path' => '/volume2',
+            'path' => '/volume2/dae-Volumen2_IPS',
         ],
     ];
 
@@ -36,7 +36,8 @@ class NasVolumeVerificationService
         $volumeCfg = self::VOLUMES[$volumeKey];
         $volumePath = $volumeCfg['path'];
 
-        $pyHeader = "VOL_PATH = " . var_export($volumePath, true) . "\n";
+        $pyHeader = "VOL_KEY = " . var_export($volumeKey, true) . "\n" .
+            "VOL_PATH = " . var_export($volumePath, true) . "\n";
         $pyBody = <<<'PYEOF'
 import os, sys, json
 
@@ -106,24 +107,41 @@ if os.path.isdir(inspur_rawdata):
             }
 
 # 2. Escanear subcarpetas y órbitas completas (incluyendo CH1 y CH2) en el volumen de Synology
+orbit_items = []
+if VOL_KEY == 'volume2':
+    target_dirs = [
+        ('Respaldo RAWDATA/VRSS1', os.path.join(VOL_PATH, 'Respaldo RAWDATA', 'VRSS1')),
+        ('RAWDATA PRINCIPAL', os.path.join(VOL_PATH, 'RAWDATA PRINCIPAL')),
+    ]
+    for yr in ('2019', '2020', '2021', '2022', '2023', '2024'):
+        target_dirs.append((f'Respaldo RAWDATA/VRSS2/{yr}', os.path.join(VOL_PATH, 'Respaldo RAWDATA', 'VRSS2', yr)))
+
+    for sub_lbl, dir_p in target_dirs:
+        if not os.path.isdir(dir_p):
+            continue
+        for orb in sorted(os.listdir(dir_p)):
+            if is_ignored(orb):
+                continue
+            orb_p = os.path.join(dir_p, orb)
+            if os.path.isdir(orb_p):
+                orbit_items.append((sub_lbl, orb, orb_p))
+else:
+    for entry in sorted(os.listdir(VOL_PATH)):
+        if is_ignored(entry):
+            continue
+        entry_p = os.path.join(VOL_PATH, entry)
+        if not os.path.isdir(entry_p):
+            continue
+        children = [d for d in sorted(os.listdir(entry_p)) if not is_ignored(d) and os.path.isdir(os.path.join(entry_p, d))]
+        is_direct_orbit = any(c.upper() in ('CH1', 'CH2') for c in children) or len(children) == 0
+        if is_direct_orbit:
+            orbit_items.append((os.path.basename(VOL_PATH.rstrip('/')) or 'RAIZ', entry, entry_p))
+        else:
+            for orb in children:
+                orbit_items.append((entry, orb, os.path.join(entry_p, orb)))
+
 results = []
-for entry in sorted(os.listdir(VOL_PATH)):
-    if is_ignored(entry):
-        continue
-    entry_p = os.path.join(VOL_PATH, entry)
-    if not os.path.isdir(entry_p):
-        continue
-
-    # Detectar si entry_p ya es una órbita (contiene CH1/CH2 o archivos directos sin subcarpetas de órbita)
-    children = [d for d in sorted(os.listdir(entry_p)) if not is_ignored(d) and os.path.isdir(os.path.join(entry_p, d))]
-    is_direct_orbit = any(c.upper() in ('CH1', 'CH2') for c in children) or len(children) == 0
-
-    if is_direct_orbit:
-        orbit_items = [(os.path.basename(VOL_PATH.rstrip('/')) or 'RAIZ', entry, entry_p)]
-    else:
-        orbit_items = [(entry, orb, os.path.join(entry_p, orb)) for orb in children]
-
-    for sub, orb, orb_p in orbit_items:
+for sub, orb, orb_p in orbit_items:
         syn_files, syn_bytes = dir_stats(orb_p)
         insp = inspur_index.get(orb)
         if insp is None:
