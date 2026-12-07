@@ -8,7 +8,8 @@
     <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" rel="stylesheet"/>
     <style>
         body { background-color: #f4f6fa; }
-        .error-logo img, .error-logo svg { max-height: 110px !important; height: 110px !important; width: auto !important; }
+        .error-logo, .error-logo * { overflow: visible !important; max-height: none !important; }
+        .error-logo img, .error-logo svg { max-height: 110px !important; height: auto !important; width: auto !important; object-fit: contain !important; }
     </style>
 </head>
 <body class="d-flex flex-column min-vh-100">
