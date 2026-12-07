@@ -117,6 +117,43 @@
     </div>
 </div>
 
+{{-- Tarjeta con Gráfico de Torta: Porcentaje Copiado vs Faltante --}}
+@php
+    $pctCopied = $totalSynology > 0 ? round(($totalIdentical / $totalSynology) * 100, 2) : 0;
+    $totalPendingOrMissing = max(0, $totalSynology - $totalIdentical);
+    $pctMissing = $totalSynology > 0 ? round(($totalPendingOrMissing / $totalSynology) * 100, 2) : 0;
+@endphp
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title"><i class="ti ti-chart-pie me-2 text-primary"></i>Progreso General de Migración ({{ $volumes[$selectedVolume]['label'] }})</h3>
+    </div>
+    <div class="card-body">
+        <div class="row align-items-center">
+            <div class="col-md-5 d-flex justify-content-center">
+                <div id="chartVolumePie" style="min-height: 240px; width: 100%; max-width: 340px;"></div>
+            </div>
+            <div class="col-md-7">
+                <div class="row g-3">
+                    <div class="col-sm-6">
+                        <div class="p-3 border rounded bg-success-lt">
+                            <div class="text-muted small fw-bold">COPIADAS EN INSPUR</div>
+                            <div class="fs-2 fw-bold text-success">{{ $pctCopied }}%</div>
+                            <div class="small text-muted">{{ number_format($totalIdentical) }} de {{ number_format($totalSynology) }} órbitas</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="p-3 border rounded bg-danger-lt">
+                            <div class="text-muted small fw-bold">FALTANTES / POR COMPLETAR</div>
+                            <div class="fs-2 fw-bold text-danger">{{ $pctMissing }}%</div>
+                            <div class="small text-muted">{{ number_format($totalPendingOrMissing) }} de {{ number_format($totalSynology) }} órbitas</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 {{-- Tabla Comparativa: NAS SYNOLOGY vs NAS INSPUR --}}
 <div class="card">
     <div class="card-header">
@@ -222,6 +259,28 @@
 @push('scripts')
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    const pieEl = document.getElementById('chartVolumePie');
+    if (pieEl && typeof ApexCharts !== 'undefined') {
+        const totalSyn = {{ (int) $totalSynology }};
+        const copiedVal = {{ (int) $totalIdentical }};
+        const missingVal = {{ (int) $totalPendingOrMissing }};
+        if (totalSyn > 0) {
+            new ApexCharts(pieEl, {
+                chart: { type: 'pie', height: 240 },
+                series: [copiedVal, missingVal],
+                labels: ['Copiadas en Inspur', 'Faltantes / Por Completar'],
+                colors: ['#2fb344', '#d63939'],
+                legend: { position: 'bottom' },
+                dataLabels: {
+                    enabled: true,
+                    formatter: function (val) { return val.toFixed(1) + '%'; }
+                }
+            }).render();
+        } else {
+            pieEl.innerHTML = '<div class="text-muted text-center py-5">Sin datos escaneados aún</div>';
+        }
+    }
+
     const selectVolume = document.getElementById('selectVolume');
     const btnScan = document.getElementById('btnScanVolume');
 
