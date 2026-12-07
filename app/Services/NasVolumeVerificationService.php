@@ -105,20 +105,25 @@ if os.path.isdir(inspur_rawdata):
                 'path': f"{sat}/{orb}",
             }
 
-# 2. Escanear subcarpetas y órbitas en el volumen de Synology
+# 2. Escanear subcarpetas y órbitas completas (incluyendo CH1 y CH2) en el volumen de Synology
 results = []
-for sub in sorted(os.listdir(VOL_PATH)):
-    if is_ignored(sub):
+for entry in sorted(os.listdir(VOL_PATH)):
+    if is_ignored(entry):
         continue
-    sub_p = os.path.join(VOL_PATH, sub)
-    if not os.path.isdir(sub_p):
+    entry_p = os.path.join(VOL_PATH, entry)
+    if not os.path.isdir(entry_p):
         continue
-    for orb in sorted(os.listdir(sub_p)):
-        if is_ignored(orb):
-            continue
-        orb_p = os.path.join(sub_p, orb)
-        if not os.path.isdir(orb_p):
-            continue
+
+    # Detectar si entry_p ya es una órbita (contiene CH1/CH2 o archivos directos sin subcarpetas de órbita)
+    children = [d for d in sorted(os.listdir(entry_p)) if not is_ignored(d) and os.path.isdir(os.path.join(entry_p, d))]
+    is_direct_orbit = any(c.upper() in ('CH1', 'CH2') for c in children) or len(children) == 0
+
+    if is_direct_orbit:
+        orbit_items = [(os.path.basename(VOL_PATH.rstrip('/')) or 'RAIZ', entry, entry_p)]
+    else:
+        orbit_items = [(entry, orb, os.path.join(entry_p, orb)) for orb in children]
+
+    for sub, orb, orb_p in orbit_items:
         syn_files, syn_bytes = dir_stats(orb_p)
         insp = inspur_index.get(orb)
         if insp is None:
