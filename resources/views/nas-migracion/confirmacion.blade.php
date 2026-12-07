@@ -207,8 +207,13 @@
         </table>
     </div>
     @if($orbits->hasPages())
-    <div class="card-footer d-flex align-items-center">
-        {{ $orbits->links() }}
+    <div class="card-footer d-flex align-items-center justify-content-between">
+        <p class="m-0 text-muted small">
+            Mostrando <strong>{{ $orbits->firstItem() }}</strong> a <strong>{{ $orbits->lastItem() }}</strong> de <strong>{{ $orbits->total() }}</strong> registros
+        </p>
+        <div class="m-0">
+            {{ $orbits->onEachSide(1)->links('pagination::bootstrap-5') }}
+        </div>
     </div>
     @endif
 </div>
