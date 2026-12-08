@@ -40,7 +40,21 @@
                     @endforeach
                 </select>
             </div>
-            <div class="col-md-8">
+            <div class="col-md-4">
+                <label class="form-label fw-bold mb-1">Directorio / Subcarpeta</label>
+                <select id="selectTopSubfolder" class="form-select">
+                    <option value="all">Todas las Subcarpetas (General)</option>
+                    @if($selectedVolume === 'volume2')
+                        <option value="Respaldo RAWDATA/VRSS2" {{ request('subfolder') === 'Respaldo RAWDATA/VRSS2' ? 'selected' : '' }}>
+                            Respaldo RAWDATA/VRSS2 (Todos 2019-2024)
+                        </option>
+                    @endif
+                    @foreach($subfolders as $sub)
+                        <option value="{{ $sub }}" {{ request('subfolder') === $sub ? 'selected' : '' }}>{{ $sub }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-md-4">
                 <div class="text-muted small">
                     <div><strong>Ruta seleccionada:</strong> <code>{{ $volumes[$selectedVolume]['path'] }}</code></div>
                     <div>
@@ -296,10 +310,16 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     const selectVolume = document.getElementById('selectVolume');
+    const selectTopSubfolder = document.getElementById('selectTopSubfolder');
     const btnScan = document.getElementById('btnScanVolume');
 
     selectVolume?.addEventListener('change', function () {
         window.location.href = "{{ route('nas-migracion.confirmacion.index') }}?volume=" + encodeURIComponent(this.value);
+    });
+
+    selectTopSubfolder?.addEventListener('change', function () {
+        const vol = selectVolume ? selectVolume.value : '{{ $selectedVolume }}';
+        window.location.href = "{{ route('nas-migracion.confirmacion.index') }}?volume=" + encodeURIComponent(vol) + "&subfolder=" + encodeURIComponent(this.value);
     });
 
     btnScan?.addEventListener('click', function () {
