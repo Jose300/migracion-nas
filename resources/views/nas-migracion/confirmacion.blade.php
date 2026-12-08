@@ -175,6 +175,11 @@
             <div class="col-md-3">
                 <select name="subfolder" class="form-select" onchange="this.form.submit()">
                     <option value="all">Todas las Subcarpetas</option>
+                    @if($selectedVolume === 'volume2')
+                        <option value="Respaldo RAWDATA/VRSS2" {{ request('subfolder') === 'Respaldo RAWDATA/VRSS2' ? 'selected' : '' }}>
+                            Respaldo RAWDATA/VRSS2 (Todos 2019-2024)
+                        </option>
+                    @endif
                     @foreach($subfolders as $sub)
                         <option value="{{ $sub }}" {{ request('subfolder') === $sub ? 'selected' : '' }}>{{ $sub }}</option>
                     @endforeach

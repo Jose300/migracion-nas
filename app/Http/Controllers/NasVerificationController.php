@@ -33,13 +33,6 @@ class NasVerificationController extends Controller
 
         $baseQuery = NasVolumeOrbit::where('volume_name', $selectedVolume);
 
-        $totalSynology = (clone $baseQuery)->count();
-        $totalSynologyBytes = (int) (clone $baseQuery)->sum('synology_size_bytes');
-        $totalIdentical = (clone $baseQuery)->where('status', 'identical')->count();
-        $totalMismatch = (clone $baseQuery)->where('status', 'size_mismatch')->count();
-        $totalMissing = (clone $baseQuery)->where('status', 'missing_in_inspur')->count();
-        $lastScannedAt = (clone $baseQuery)->max('scanned_at');
-
         $subfolders = (clone $baseQuery)
             ->select('subfolder')
             ->distinct()
@@ -48,8 +41,21 @@ class NasVerificationController extends Controller
 
         $orbitsQuery = clone $baseQuery;
         if ($request->filled('subfolder') && $request->subfolder !== 'all') {
-            $orbitsQuery->where('subfolder', $request->subfolder);
+            if ($request->subfolder === 'Respaldo RAWDATA/VRSS2') {
+                $orbitsQuery->where('subfolder', 'like', 'Respaldo RAWDATA/VRSS2/%');
+            } else {
+                $orbitsQuery->where('subfolder', $request->subfolder);
+            }
         }
+
+        // Estadísticas filtradas por volumen y subcarpeta seleccionada
+        $totalSynology = (clone $orbitsQuery)->count();
+        $totalSynologyBytes = (int) (clone $orbitsQuery)->sum('synology_size_bytes');
+        $totalIdentical = (clone $orbitsQuery)->where('status', 'identical')->count();
+        $totalMismatch = (clone $orbitsQuery)->where('status', 'size_mismatch')->count();
+        $totalMissing = (clone $orbitsQuery)->where('status', 'missing_in_inspur')->count();
+        $lastScannedAt = (clone $baseQuery)->max('scanned_at');
+
         if ($request->filled('status') && $request->status !== 'all') {
             $orbitsQuery->where('status', $request->status);
         }
