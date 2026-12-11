@@ -57,7 +57,10 @@ class RunNasSyncCommand extends Command
         }
 
         // Si se ejecuta sin ID o con --all (ejecución automática programada)
-        $tasks = NasMigrationTask::where('is_active', true)->get();
+        // Solo ejecutar tareas activas cuya frecuencia NO sea 'manual'
+        $tasks = NasMigrationTask::where('is_active', true)
+            ->where('schedule_frequency', '!=', 'manual')
+            ->get();
 
         if ($tasks->isEmpty()) {
             $this->comment('No hay tareas de migración NAS activas.');
